@@ -117,6 +117,8 @@ AI 辅助开发、排障、学习与工程协作方法。
 - AI Code Review
 - AI 学习与能力训练
 
+- [开发诚信与需求边界](./ai-workflows/ai-development-integrity.md)
+
 ---
 
 ### [English](./English/)
