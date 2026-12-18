@@ -1,11 +1,68 @@
 # Codex 账号切换与本地历史会话迁移实录
 
-- **记录日期**：2026-11-27
+- **首次记录**：2026-11-27
+- **最近更新**：2026-12-18
 - **适用环境**：Windows VS Code → Remote SSH → Ubuntu → Codex 插件 / CLI
-- **迁移方向**：公司 SUB API Key → 个人 ChatGPT Plus
-- **迁移状态**：单条迁移及历史显示已验证成功；批量迁移大部分成功，最终成功数量尚未记录。
+- **迁移方向**：公司 SUB API Key → 个人 ChatGPT Plus → 公司 SUB API Key → 统一小写 `openai`
+- **当前状态**：公司配置已切换至内置 `openai` provider，用户确认新会话及恢复后的历史会话正常；最终数据库统计及统一 provider 后的跨账号往返切换尚未复验。
 
 > 本文整理自实际排查和迁移过程，不是 Codex 官方迁移指南。脚本涉及本地 JSONL 和 SQLite 数据，执行前必须备份并停止 Codex 后台进程。本文不包含 API Key、Token、公司服务地址和内部项目路径。使用个人账号继续公司历史会话，应先确认公司允许将相关上下文发送给官方服务。
+
+## 0. 当前推荐方案（2026-12-18 更新）
+
+**在公司服务兼容内置 provider、且相关历史获准在相应服务中使用的前提下，优先统一 provider ID，避免每次切换账号都迁移数据库。** 如涉及不同保密边界，仍应优先隔离认证与历史。
+
+目前公司和个人账号均使用小写 `openai`。旧的 `OpenAI` 是另一个自定义 provider ID，而不是显示名称。
+
+### 0.1 当前配置（脱敏示例）
+
+公司 SUB：
+
+```toml
+model_provider = "openai"
+openai_base_url = "<COMPANY_APPROVED_API_BASE_URL>"
+forced_login_method = "api"
+```
+
+个人 Plus：
+
+```toml
+model_provider = "openai"
+forced_login_method = "chatgpt"
+```
+
+公司配置删除原来的 `[model_providers.OpenAI]` 自定义块。仅把顶层 provider 改小写，不能让其使用旧自定义块里的地址；内置 provider 的 API 地址需通过顶层 `openai_base_url` 指定（不要写在其他 TOML 表内部）。个人配置不得包含公司的 URL 覆盖，同时检查环境变量和其他配置层不会继续覆盖官方地址。公司服务应使用 HTTPS 或公司授权的加密传输方式。
+
+模型、审查模型和推理等级按实际可用能力配置；上下文窗口及自动压缩阈值建议让模型默认值管理，除非确认需要准确的手动参数。项目和插件配置按需保留，界面提示等自动生成状态无需刻意维护。参考 [Codex 高级配置](https://learn.chatgpt.com/docs/config-file/config-advanced)、[配置参考](https://learn.chatgpt.com/docs/config-file/config-reference) 和 [认证](https://learn.chatgpt.com/docs/auth)。
+
+### 0.2 同 provider 日常切换流程
+
+1. 保存工作，关闭 VS Code 的相关 Codex 会话并停止后台进程。
+2. 在仍使用当前服务配置时退出当前账号（如 `codex logout`）；确保不将个人 ChatGPT Token 发送给公司中转，也不将公司 API Key 发送给错误服务。
+3. 恢复对应的已验证配置文件，不覆盖 SQLite、JSONL 或整个 `~/.codex`。
+4. 用目标账号的合法凭据登录，核对认证方式和实际服务地址，用非敏感的新会话验证请求。
+5. 检查旧会话及历史完整性；仅在有授权的前提下继续旧对话。
+
+建议在当前公司配置已验证可用且尚未备份时保存新版：
+
+```bash
+cp -a ~/.codex/config.toml ~/.codex/config.company.v2.toml
+```
+
+保留个人配置（例如 `config.personal.toml`）和旧公司配置 `config.company.toml`。实际文件存在情况需要在本地确认。换配置时注意保留后来新增的项目等设置。
+
+### 0.3 本地脚本是否需要更新？
+
+| 脚本 | 迁移方向 | 当前用途 |
+| --- | --- | --- |
+| `~/codex_migrate_provider.py` | `OpenAI` → `openai` | 修复仍绑定旧 provider 的会话 |
+| `~/codex_reverse_provider.py` | `openai` → `OpenAI` | 确实需要恢复旧自定义 provider 时备用 |
+
+两份脚本无须为日常同 provider 账号切换而更新或再次运行。保留脚本和备份，若未来更换 Codex 版本，应先只读核对数据库结构及会话文件。反向脚本不是常规登录切换工具。
+
+统一 provider 解决了本次绑定差异，但新版 Codex 仍可能按账号筛选历史（参见 [ThreadListParams](https://github.com/openai/codex/blob/main/codex-rs/app-server-protocol/schema/typescript/v2/ThreadListParams.ts)），因此无法保证所有版本及不同账号都可共享历史。公司新配置及旧历史恢复已经得到用户反馈确认；统一 provider 后再切换个人账号并切回公司的完整闭环仍未实测。
+
+以下第 1–9 节保留首次排查实录，第 10 节记录后续反向迁移与统一 provider 的进展。
 
 ## 1. 背景与目标
 
@@ -515,11 +572,11 @@ ls -lh ~/.codex/migration_backup/
 
 若迁移后立即失败且没有产生新会话，可以停止 Codex，在确认备份版本正确后恢复本次对应的 SQLite 备份和 JSONL 文件。恢复数据库时需同时处理 SQLite WAL/SHM 状态，避免把旧 WAL 误用于恢复后的数据库。不要在进程运行期间覆盖数据库。
 
-若已经使用个人 Plus 一段时间，**不要直接将旧的 `~/.codex` 或旧数据库覆盖当前数据**，否则可能丢失迁移后新增的会话或消息。应先另做当前完整备份，再按会话 ID 进行有选择的反向迁移；反向脚本尚未实现或验证。
+若已经使用个人 Plus 一段时间，**不要直接将旧的 `~/.codex` 或旧数据库覆盖当前数据**，否则可能丢失迁移后新增的会话或消息。应先另做当前完整备份，再按会话 ID 进行有选择的反向迁移；后续反向迁移已在本次环境验证，详见第 10.3 节；如未来仅需迁回部分会话，应限定获准的会话 ID。
 
-## 10. 未来切回公司账号的方案
+## 10. 后续切回公司账号与统一 provider（2026-12-18）
 
-本次迁移完成后，旧会话的 provider 已经从 `OpenAI` 改成 `openai`。如果直接恢复公司的大写 provider 配置，已迁移的会话可能再次被隐藏。
+首次迁移后，旧会话由 `OpenAI` 改为 `openai`。2026-12-18 公司重新开放所需模型，用户决定切回公司账号，并明确希望保留原公司会话及个人账号期间新增的本地会话。随后进行了反向迁移，最终又将公司配置统一为小写 `openai`。
 
 ### 10.1 两套独立环境（优先考虑长期隔离）
 
@@ -541,19 +598,83 @@ CODEX_HOME="$HOME/.codex-company" codex
 
 优点是降低个人 Token 发往公司中转服务、个人聊天与公司聊天互相混用的风险；代价是两套历史默认不共用。
 
-### 10.2 统一 provider ID（有条件尝试）
+### 10.2 统一 provider ID（当前已采用）
 
-此前讨论过让公司 API 与个人 Plus 都使用小写 `openai`，理论上减少 provider 变化导致的历史过滤。
+切回公司账号后，尝试将公司服务改用官方内置小写 `openai`，同时通过顶层 `openai_base_url` 保留原服务地址。曾出现顶层选择小写但地址仍写在旧大写自定义 provider 块的不一致配置。最终采用第 0 节的方式，先测试新对话，用户反馈正常；恢复旧对话时仍提示 `OpenAI` provider 未配置。随后沿用正向迁移脚本再次迁移旧会话，用户确认恢复正常。
 
-个人配置保持官方默认服务；公司 API 若兼容内置 provider，可研究 `openai_base_url` 和 API 登录方式。但本次没有实际验证公司服务兼容性，也没有验证当前 Codex 版本下配置的完整行为。
+现在两边均使用内置 `openai`，未来有望免去因 provider 大小写差异产生的迁移操作。模型调用的实际计费归属、统一后的跨账号往返及最终迁移数量尚未独立核验。
 
-切换到任何第三方中转服务之前必须确保个人 ChatGPT Token 不会被发送到该服务；仅修改 URL 或 `forced_login_method` 不能作为认证已隔离的证明。共用会话还可能把个人历史发送给公司服务或反向传输公司历史，因此不作为默认方案。
+### 10.3 反向迁移实录（历史备用方案）
 
-### 10.3 反向迁移指定旧会话
+当公司仍使用原大写 provider 时，将 `openai` 改回 `OpenAI`。用户明确要求将个人新增的有效本地会话一并带回；未来仍需确认不同来源会话的处理授权，本地元数据迁移本身不会发送正文，但继续对话时可能将历史上下文发送到对应服务。
 
-若必须继续使用原公司 provider，可参考本次迁移逻辑，将获准迁移的特定会话从 `openai` 改回 `OpenAI`，同时更新 JSONL 与 SQLite。
+从第 7 节原脚本生成独立反向脚本的命令如下，保留原正向脚本，仅交换 provider 标识、扩大候选范围并更改备份前缀：
 
-不能简单把所有 `openai` 记录批量改成 `OpenAI`：其中可能包含个人 Plus 新建会话。应以原迁移备份里的会话 ID 为白名单，仅修改经过检查的公司来源会话。此方案尚未实测，不建议直接执行全库 SQL 更新。
+```bash
+python3 - <<'PY'
+import re
+from pathlib import Path
+
+src = Path.home() / "codex_migrate_provider.py"
+dst = Path.home() / "codex_reverse_provider.py"
+
+s = src.read_text()
+assert s.count("OpenAI") == 3
+assert s.count("openai") == 2
+
+s = re.sub(
+    r"\b(OpenAI|openai)\b",
+    lambda m: "openai" if m.group(0) == "OpenAI" else "OpenAI",
+    s
+)
+
+# Include archived sessions
+s = s.replace("    AND archived = 0\n", "")
+s = s.replace(
+    "if root not in p.parents:",
+    'if root not in p.parents and (home / "archived_sessions").resolve() not in p.parents:'
+)
+s = s.replace("batch_", "reverse_")
+
+with dst.open("x") as f:
+    f.write(s)
+
+print("Created:", dst)
+PY
+```
+
+该生成命令只适配本文记录的正向脚本结构。如果断言失败，应检查本地版本；目标脚本已存在时不要覆盖。若仅迁移特定会话，应增加明确的会话 ID 筛选条件。归档会话处理已纳入反向脚本逻辑，但本次未提供单独的归档会话迁移验证。
+
+正式处理前必须停止 Codex，确认完整备份并预检查：
+
+```bash
+python3 ~/codex_reverse_provider.py
+# 仅在确实需要旧大写 provider、且检查通过时执行：
+python3 ~/codex_reverse_provider.py --apply
+```
+
+反向迁移并恢复旧公司配置后的实际统计：
+
+```text
+('OpenAI', 583)
+('openai', 128)
+```
+
+随后执行只读预检查，实际输出：
+
+```text
+Ready:    0
+Missing:  128
+Outside:  0
+Mismatch: 0
+Invalid:  0
+
+Dry run only. No files modified.
+```
+
+当时剩余 128 条小写索引均找不到对应文件，没有符合脚本条件的待迁移记录。保留缺失索引，不用旧数据库覆盖新会话。缺失路径原因尚未查明，不等于永久丢失；583 条大写索引也不等于 583 个可恢复文件。
+
+反向迁移在本次环境得到有效验证；最终公司也采用小写 `openai` 后，不再作为日常切换步骤。
 
 ### 10.4 后续工具化设想
 
@@ -590,6 +711,9 @@ codex-switch status
 | 批量迁移 | 用户反馈大部分成功，确切数量未提供 |
 | 520 条缺失路径索引 | 未主动迁移或删除 |
 | 跨模型继续旧工作会话及实际额度扣减 | 未完整验证 |
-| 切回公司账号 / 双环境切换脚本 | 尚未实现及测试 |
+| 2026-12-18 反向迁移 | 已执行；预检查 Ready=0、Missing=128，确切迁移数量未记录 |
+| 公司统一小写 `openai` | 用户确认新对话及恢复后的旧对话正常 |
+| 本地正向及反向脚本 | 保留备用；此轮未修改用户本地脚本 |
+| 统一 provider 后完整往返切换 / 双环境切换脚本 | 尚未实测 / 尚未实现 |
 
-本文依据本次对话及用户提供的终端输出整理，未重新联网核验当前 Codex 官方源码、Issue 或版本兼容性；未直接访问用户 Ubuntu 主机或代为执行迁移命令。
+本文依据两次对话及用户提供的终端输出整理；2026-12-18 更新引用了上文官方配置、认证文档及协议说明。未直接访问用户 Ubuntu 主机或代为执行迁移命令，未核验各客户端版本兼容性及最终会话数量。
