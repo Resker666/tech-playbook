@@ -16,6 +16,8 @@
 - [服务器生成ssh key用来拉去代码](./服务器生成ssh-key用来拉去代码.md)
 
 
+- [VS Code 源代码管理不显示 Git 改动](./vscode-git-changes-not-showing.md)
+
 ## Topics
 
 - Git 基础命令
