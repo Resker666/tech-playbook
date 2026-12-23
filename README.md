@@ -118,6 +118,7 @@ AI 辅助开发、排障、学习与工程协作方法。
 - AI 学习与能力训练
 
 - [开发诚信与需求边界](./ai-workflows/ai-development-integrity.md)
+- [检查点驱动的 Vibe Coding](./ai-workflows/checkpoint-driven-vibe-coding.md)
 
 ---
 
