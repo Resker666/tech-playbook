@@ -135,6 +135,7 @@ AI 辅助开发、排障、学习与工程协作方法。
 跨平台软件工具使用技巧、网页与浏览器配置以及效率优化经验。
 
 - [Google 网页服务语言切换技巧](./Tools/google-language-settings.md)
+- [Codex SSH 远程连接：修改身份文件](./Tools/Codex/ssh-remote-connection.md)
 
 ---
 
