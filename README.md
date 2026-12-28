@@ -119,6 +119,8 @@ AI 辅助开发、排障、学习与工程协作方法。
 
 - [开发诚信与需求边界](./ai-workflows/ai-development-integrity.md)
 - [检查点驱动的 Vibe Coding](./ai-workflows/checkpoint-driven-vibe-coding.md)
+- [Minimalist Vibe Coding · 极简主义 AI 编程](./ai-workflows/minimalist-vibe-coding.md)
+- [全局 AGENTS.md 模板](./ai-workflows/global-agents-template.md)
 
 ---
 
