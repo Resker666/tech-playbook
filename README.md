@@ -136,6 +136,7 @@ AI 辅助开发、排障、学习与工程协作方法。
 
 - [Google 网页服务语言切换技巧](./Tools/google-language-settings.md)
 - [Codex SSH 远程连接：修改身份文件](./Tools/Codex/ssh-remote-connection.md)
+- [Codex 桌面端：更换 API Key](./Tools/Codex/api-key-switch.md)
 
 ---
 
